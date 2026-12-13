@@ -160,6 +160,16 @@ query($login: String!) {
 }
 """
 
+# The Actions (integration) GITHUB_TOKEN may not list `stargazers`
+# ("Resource not accessible by integration"); QUERY_NO_STARGAZERS is the
+# fallback used then, at the cost of the star-history sparkline.
+_STARGAZERS_BLOCK = """        stargazers(first: 100, orderBy: {field: STARRED_AT, direction: ASC}) {
+          edges { starredAt }
+        }
+"""
+QUERY_NO_STARGAZERS = QUERY.replace(_STARGAZERS_BLOCK, "")
+assert QUERY_NO_STARGAZERS != QUERY, "stargazers block not found in QUERY"
+
 
 def token() -> str:
     for var in ("GITHUB_TOKEN", "GH_TOKEN"):
@@ -173,12 +183,8 @@ def token() -> str:
     return ""
 
 
-def fetch_live(username: str) -> ProfileData:
-    tok = token()
-    if not tok:
-        raise SystemExit("No GitHub token: set GITHUB_TOKEN/GH_TOKEN, use "
-                         "`gh auth login`, or run with --mock.")
-    body = json.dumps({"query": QUERY, "variables": {"login": username}}).encode()
+def _graphql(query: str, tok: str, username: str) -> dict:
+    body = json.dumps({"query": query, "variables": {"login": username}}).encode()
     req = urllib.request.Request(
         "https://api.github.com/graphql", data=body, method="POST",
         headers={"Authorization": f"Bearer {tok}",
@@ -188,12 +194,33 @@ def fetch_live(username: str) -> ProfileData:
                  "User-Agent": "gh-hud-dashboard"})
     try:
         with urllib.request.urlopen(req, timeout=90) as resp:
-            payload = json.load(resp)
+            return json.load(resp)
     except urllib.error.HTTPError as e:
         raise SystemExit(f"GitHub API HTTP {e.code}: "
                          f"{e.read().decode('utf-8', 'replace')[:400]}")
-    if payload.get("errors"):
-        raise SystemExit(f"GitHub GraphQL errors: {payload['errors']}")
+
+
+def _only_stargazers_forbidden(errors: list) -> bool:
+    return bool(errors) and all(
+        "stargazers" in (e.get("path") or []) for e in errors)
+
+
+def fetch_live(username: str) -> ProfileData:
+    tok = token()
+    if not tok:
+        raise SystemExit("No GitHub token: set GITHUB_TOKEN/GH_TOKEN, use "
+                         "`gh auth login`, or run with --mock.")
+    payload = _graphql(QUERY, tok, username)
+    errors = payload.get("errors") or []
+    if errors and _only_stargazers_forbidden(errors):
+        # e.g. the workflow's built-in GITHUB_TOKEN in GitHub Actions:
+        # retry without `stargazers` (star sparkline is then skipped).
+        print("note: token cannot list stargazers; retrying without star "
+              "history (sparkline skipped)", file=sys.stderr)
+        payload = _graphql(QUERY_NO_STARGAZERS, tok, username)
+        errors = payload.get("errors") or []
+    if errors:
+        raise SystemExit(f"GitHub GraphQL errors: {errors}")
     return normalize(payload["data"]["user"])
 
 
@@ -223,22 +250,25 @@ def normalize(user: dict) -> ProfileData:
              sorted(languages.items(), key=lambda kv: -kv[1][0])]
 
     # Cumulative stars per month over the last 12 months (real history).
-    star_dates.sort()
-    months, cursor = [], dt.date.today().replace(day=1)
-    for _ in range(12):
-        months.append(cursor.strftime("%Y-%m"))
-        cursor = (cursor.replace(day=28) - dt.timedelta(days=27)).replace(day=1)
-    months.reverse()
-    history, running = [], 0
-    idx = 0
-    for month in months:
-        while idx < len(star_dates) and star_dates[idx] <= month:
-            running += 1
-            idx += 1
-        history.append(running)
-    # Stars earned before the window count as the starting baseline.
-    if star_dates and history and history[0] == 0 and star_dates[0] < months[0]:
-        history = [sum(1 for d in star_dates if d <= m) for m in months]
+    # Empty when the token cannot list stargazers (Actions GITHUB_TOKEN):
+    # the sparkline is then skipped instead of drawing a flat zero line.
+    history = []
+    if star_dates:
+        star_dates.sort()
+        months, cursor = [], dt.date.today().replace(day=1)
+        for _ in range(12):
+            months.append(cursor.strftime("%Y-%m"))
+            cursor = (cursor.replace(day=28) - dt.timedelta(days=27)).replace(day=1)
+        months.reverse()
+        running, idx = 0, 0
+        for month in months:
+            while idx < len(star_dates) and star_dates[idx] <= month:
+                running += 1
+                idx += 1
+            history.append(running)
+        # Stars earned before the window count as the starting baseline.
+        if history and history[0] == 0 and star_dates[0] < months[0]:
+            history = [sum(1 for d in star_dates if d <= m) for m in months]
 
     return ProfileData(
         username=user["login"], weeks=weeks,
