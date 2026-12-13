@@ -401,7 +401,7 @@ class Canvas:
         left = (ox - 6 * tw / 2, oy + 6 * th / 2)
         self.poly([(back[0], back[1] - th / 2 - 3), (right[0] + tw / 2 + 3, right[1]),
                    (front[0], front[1] + th / 2 + 3), (left[0] - tw / 2 - 3, left[1])],
-                  fill=(15, 20, 28), outline=(40, 48, 58))
+                  fill=(24, 31, 41), outline=(58, 68, 82))
         cells = []
         for wi, week in enumerate(weeks):
             for di, (_date, count) in enumerate(week):
@@ -415,7 +415,7 @@ class Canvas:
             n = (cx, top_c - th / 2); e = (cx + tw / 2, top_c)
             s = (cx, top_c + th / 2); wst = (cx - tw / 2, top_c)
             if height == 0:
-                self.poly([n, e, s, wst], fill=(17, 22, 29), outline=(45, 52, 61))
+                self.poly([n, e, s, wst], fill=(29, 37, 48), outline=(66, 76, 90))
                 continue
             wb = (cx - tw / 2, cy); sb = (cx, cy + th / 2); eb = (cx + tw / 2, cy)
             self.poly([wst, s, sb, wb], fill=color)                       # left
