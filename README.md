@@ -70,7 +70,10 @@ drawing at 2× supersampling, downscaled to a crisp 1280×720 PNG:
   language's official GitHub colour; remainder shown as the dark segment.
 - **Metric cards** — stars (with a real cumulative star-history sparkline
   built from `starredAt` timestamps), PRs with merged-% pill, current streak
-  with max streak, public/active repo count.
+  with max streak, public/active repo count. Note: GitHub forbids the
+  workflow's built-in `GITHUB_TOKEN` from listing stargazers, so in Actions
+  the sparkline is skipped (the stars total still shows); run locally with
+  a personal token to get the full sparkline.
 
 ## Fonts (bundled, deterministic)
 
