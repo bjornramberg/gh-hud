@@ -561,9 +561,9 @@ class Canvas:
 
     def month_bars(self, x, y, w, h, values):
         """One vertical bar per month: height = new stars that month,
-        scaled so the busiest month is full height. Tasteful: single muted
-        blue, busiest month highlighted, faint nub for zero months, tiny
-        month initials underneath."""
+        scaled so the busiest month is full height, coloured in the same
+        green scale as the contribution voxels (brightest near the peak).
+        Faint nub for zero months, tiny month initials underneath."""
         if not values:
             return
         months = last_12_months()
@@ -579,10 +579,18 @@ class Canvas:
             bx = x + i * slot + (slot - bw) / 2
             if v == 0:
                 color = (49, 58, 72)
-            elif v == peak:
-                color = (110, 175, 255)
             else:
-                color = (56, 116, 184)
+                # Same green scale as the contribution voxels, stepped by
+                # share of the busiest month: brightest at/near the peak.
+                frac = v / peak
+                if frac >= 0.75:
+                    color = GREEN_SCALE[4][2]   # #39d353
+                elif frac >= 0.45:
+                    color = GREEN_SCALE[3][2]   # #26a641
+                elif frac >= 0.2:
+                    color = GREEN_SCALE[2][2]   # #006d32
+                else:
+                    color = GREEN_SCALE[1][2]   # #0e4429
             self.d.rounded_rectangle(
                 [bx * SCALE, (bottom - bh) * SCALE, (bx + bw) * SCALE,
                  bottom * SCALE],
