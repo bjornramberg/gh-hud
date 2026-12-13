@@ -11,14 +11,12 @@ service, nothing to sign up for, no secrets to configure.
 > [`stats.png`](stats.png) **is** that nightly picture — copy this repo's
 > workflow into your own profile repo and yours takes over from there.
 
-Two generators live here; pick one (or run both):
+The generator is `generate_stats.py`: it renders `stats.png`, a 1280×720
+dark dashboard — header pills, isometric contribution voxels, language
+donut, and stars/PRs/streak/repos cards — using Pillow (pinned) and the
+bundled JetBrains Mono fonts.
 
-| Generator | Output | Dependencies |
-|---|---|---|
-| `generate_stats.py` | `stats.png` — 1280×720 dark dashboard: header pills, isometric contribution voxels, language donut, stars/PRs/streak/repos cards | Pillow (pinned) + bundled JetBrains Mono |
-| `skyline.py` | `profile-skyline/skyline.svg` + `stats.svg` — contributions as a night-city skyline with a stats panel | None (stdlib only) |
-
-## Quick start (dashboard)
+## Quick start
 
 Copy these into your profile repository (`<username>/<username>`), keeping
 the same layout:
@@ -45,20 +43,6 @@ so the first run happens after the files land on `main`.)
 From then on, Actions refreshes `stats.png` every night and commits it back —
 your profile always shows fresh numbers.
 
-## Quick start (skyline)
-
-Copy `skyline.py` and `.github/workflows/skyline.yml` instead, and embed:
-
-```markdown
-![Contribution skyline](profile-skyline/skyline.svg)
-![GitHub stats](profile-skyline/stats.svg)
-```
-
-![Contribution skyline example](profile-skyline/skyline.svg)
-
-> Example: `skyline.py` output for the same live data — every tower is a
-> day, height is contributions, lit windows grow denser with activity.
-
 ## Run it locally
 
 ```bash
@@ -72,13 +56,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 Options: `--username`, `--output stats.png`, `--mock`/`--demo`,
 `--top-languages N` (default 6).
-
-For the skyline generator (no dependencies at all):
-
-```bash
-python3 skyline.py --demo                          # offline preview, dummy data
-python3 skyline.py --username octocat              # uses gh auth / $GITHUB_TOKEN
-```
 
 ## How the dashboard is built
 
@@ -108,8 +85,7 @@ back to DejaVu Sans Mono.
 
 - **Palette / layout** — constants at the top of `generate_stats.py`
   (`BG`, `CARD`, `GREEN_SCALE`, `ACCENTS`, dimensions…).
-- **Schedule** — edit the `cron` in `.github/workflows/update-stats.yml`
-  (dashboard) or `.github/workflows/skyline.yml` (skyline).
+- **Schedule** — edit the `cron` in `.github/workflows/update-stats.yml`.
 - **Username** — defaults to the repository owner; override with
   `GH_HUD_USERNAME` (the legacy `FLAIR_USERNAME` is still accepted) or
   `--username`.
@@ -118,20 +94,19 @@ back to DejaVu Sans Mono.
 ## Privacy & tokens
 
 Only public data is queried, using the workflow's built-in `GITHUB_TOKEN`
-(read-only for public data; the workflows ask for `contents: write` solely
+(read-only for public data; the workflow asks for `contents: write` solely
 so Actions can commit the refreshed image). Committed images are refreshed
-nightly; if you run a generator locally with a personal token, only public
+nightly; if you run it locally with a personal token, only public
 contributions/repos are included. There is no telemetry and no third-party
 service involved at any point.
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, make sure both
-offline previews still render:
+Issues and pull requests are welcome. Before opening a PR, make sure the
+offline preview still renders:
 
 ```bash
 .venv/bin/python generate_stats.py --mock --output /tmp/stats.png
-python3 skyline.py --demo --out /tmp/profile-skyline
 ```
 
 ## License

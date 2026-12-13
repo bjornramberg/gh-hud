@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover - friendly hint for first-time users
     raise SystemExit("Pillow is required:  pip install -r requirements.txt")
 
-VERSION = "1.0"
+VERSION = "2.0"
 
 # --------------------------------------------------------------------------
 # Palette — GitHub Dark Dimmed / Tokyo-Night inspired
