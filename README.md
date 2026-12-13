@@ -68,15 +68,16 @@ drawing at 2× supersampling, downscaled to a crisp 1280×720 PNG:
   (`0 / 1–3 / 4–6 / 7–9 / 10+`), with legend.
 - **Language donut** — byte share across your non-fork public repos, in each
   language's official GitHub colour; remainder shown as the dark segment.
-- **Metric cards** — stars (with a real cumulative star-history sparkline
-  built from `starredAt` timestamps), PRs with merged-% pill, current streak
-  with max streak, public/active repo count. Note: GitHub forbids the
-  workflow's built-in `GITHUB_TOKEN` from listing *who* starred you, so in
-  Actions the sparkline is drawn from nightly snapshots of the star total
-  in `star-history.json` (committed alongside the image; one point per run,
-  created automatically on the first run). Run locally with a personal
-  token and the sparkline uses real per-star timestamps instead — seed
-  `star-history.json` from such a run if you want the full history in CI.
+- **Metric cards** — stars (with numerical "Starts this year" baseline and
+  "Trend this year" delta under the total, streak-card style), PRs with
+  merged-% pill, current streak with max streak, public/active repo count.
+  Note: GitHub forbids the workflow's built-in `GITHUB_TOKEN` from listing
+  *who* starred you, so in Actions the year-start baseline comes from
+  nightly snapshots of the star total in `star-history.json` (committed
+  alongside the image; one point per run, created automatically on the
+  first run). Run locally with a personal token and the baseline uses real
+  per-star timestamps instead — seed `star-history.json` from such a run
+  if you want an accurate baseline in CI from day one.
 
 ## Fonts (bundled, deterministic)
 
