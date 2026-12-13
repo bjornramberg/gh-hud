@@ -103,6 +103,7 @@ class ProfileData:
     issues: int
     stars: int
     star_history: list[int] = field(default_factory=list)  # cumulative, ~12 pts
+    stars_at_year_start: int | None = None  # cumulative stars on Jan 1 this year
     repo_count: int = 0
     active_repos: int = 0
     languages: list[Language] = field(default_factory=list)
@@ -217,7 +218,7 @@ def fetch_live(username: str) -> ProfileData:
     if errors and _only_stargazers_forbidden(errors):
         # e.g. the workflow's built-in GITHUB_TOKEN in GitHub Actions:
         # retry without GraphQL `stargazers`, then try the REST endpoint
-        # for star history (sparkline is skipped only if that also fails).
+        # for the stars-at-year-start baseline (snapshots cover it if that also fails).
         print("note: token cannot list GraphQL stargazers; retrying via "
               "REST for star history", file=sys.stderr)
         payload = _graphql(QUERY_NO_STARGAZERS, tok, username)
@@ -310,9 +311,13 @@ def normalize(user: dict, star_dates_override: list[str] | None = None) -> Profi
     if star_dates_override is not None:
         star_dates = list(star_dates_override)
 
+    year_start = f"{dt.date.today().year:04d}-01"
+    year_start_stars = (sum(1 for d in star_dates if d < year_start)
+                        if star_dates else None)
+
     # Cumulative stars per month over the last 12 months (real history).
     # Empty when the token cannot list stargazers (Actions GITHUB_TOKEN):
-    # the sparkline is then skipped instead of drawing a flat zero line.
+    # (the year-start baseline then comes from nightly snapshots).
     history = []
     if star_dates:
         star_dates.sort()
@@ -336,7 +341,7 @@ def normalize(user: dict, star_dates_override: list[str] | None = None) -> Profi
         pr_merged=int(user["merged"]["totalCount"]),
         pr_open=int(user["openPrs"]["totalCount"]),
         issues=int(user["issues"]["totalCount"]),
-        stars=stars, star_history=history,
+        stars=stars, star_history=history, stars_at_year_start=year_start_stars,
         repo_count=int(user["repositories"]["totalCount"]),
         active_repos=active_repos,
         languages=langs,
@@ -376,7 +381,8 @@ def fetch_mock(username: str) -> ProfileData:
         total_contributions=sum(c for wk in weeks for _d, c in wk),
         current_streak=current, longest_streak=longest, active_days=active,
         total_days=ndays, pr_total=342, pr_merged=289, pr_open=7, issues=96,
-        stars=history[-1], star_history=history, repo_count=42, active_repos=17,
+        stars=history[-1], star_history=history, stars_at_year_start=120,
+        repo_count=42, active_repos=17,
         languages=langs, lang_total=sum(l.size for l in langs))
 
 
@@ -552,20 +558,6 @@ class Canvas:
             self.text(x + 330, ly + 7, f"{lang.name} ({pct:.0f}%)", size=15, anchor="lm")
             ly += 42
 
-    def sparkline(self, x, y, w, h, values, color=(49, 120, 198)):
-        if len(values) < 2:
-            return
-        lo, hi = min(values), max(values)
-        span = (hi - lo) or 1
-        pts = [(x + w * i / (len(values) - 1),
-                y + h - 4 - ((v - lo) / span) * (h - 10) - (h - 10) / 2 * (0 if span > 1 else 0))
-               if hi > lo else
-               (x + w * i / (len(values) - 1), y + h / 2)
-               for i, v in enumerate(values)]
-        self.poly(pts + [(pts[-1][0], y + h), (pts[0][0], y + h)], fill=(18, 32, 52))
-        scaled = [(px * SCALE, py * SCALE) for px, py in pts]
-        self.d.line(scaled, fill=color, width=2 * SCALE, joint="curve")
-
     def star_icon(self, x, y, r=8):
         pts = []
         for i in range(10):
@@ -631,10 +623,18 @@ class Canvas:
         d = self.data
         xs = [24 + i * (w + gap) for i in range(4)]
 
-        # Card 1 — stars + cumulative sparkline
+        # Card 1 — stars, with year-start baseline + trend as text lines
         self.metric_card(xs[0], y, w, h, "STARS RECEIVED", f"{d.stars:,}", "",
                          icon="star")
-        self.sparkline(xs[0] + 20, y + 92, w - 40, 44, d.star_history)
+        if d.stars_at_year_start is not None:
+            trend = d.stars - d.stars_at_year_start
+            sign = "+" if trend > 0 else ""
+            self.text(xs[0] + 20, y + 100,
+                      f"Starts this year: {d.stars_at_year_start:,}",
+                      size=13, fill=MUTED)
+            self.text(xs[0] + 20, y + 122,
+                      f"Trend this year: {sign}{trend:,}",
+                      size=13, fill=MUTED)
 
         # Card 2 — PRs + merged pill
         merged_pct = round(d.pr_merged / d.pr_total * 100) if d.pr_total else 0
@@ -676,7 +676,8 @@ class Canvas:
 
 
 # --------------------------------------------------------------------------
-# Star-history snapshots — persisted nightly totals used for the sparkline
+# Star-history snapshots — persisted nightly totals used for the
+# stars-at-year-start baseline when per-star timestamps are unavailable
 # when the token cannot list individual stargazers (Actions GITHUB_TOKEN
 # forbids both GraphQL `stargazers` and the REST endpoint). The workflow
 # commits star-history.json alongside stats.png, so the series accumulates
@@ -697,20 +698,21 @@ def load_star_snapshots(path: str) -> list[tuple[str, int]]:
     return sorted(snaps.items())
 
 
-def history_from_snapshots(snaps: list[tuple[str, int]],
-                           max_points: int = 24) -> list[int]:
-    if len(snaps) < 2:
-        return []
-    last = dt.date.fromisoformat(snaps[-1][0])
-    cutoff = (last - dt.timedelta(days=365)).isoformat()
-    values = [stars for date, stars in snaps if date >= cutoff]
-    if len(values) <= max_points:
-        return values
-    step = (len(values) - 1) / (max_points - 1)
-    return [values[round(i * step)] for i in range(max_points)]
+def year_start_baseline(snaps: list[tuple[str, int]]) -> int | None:
+    """Cumulative stars at the start of this year, from snapshots: the last
+    snapshot before Jan 1, else the first snapshot of the year (e.g. a
+    seeded history file). None when there is no usable baseline yet."""
+    jan1 = f"{dt.date.today().year:04d}-01-01"
+    before = [s for d, s in snaps if d < jan1]
+    if before:
+        return before[-1]
+    in_year = [(d, s) for d, s in snaps if d >= jan1]
+    if in_year and in_year[0][0] < dt.date.today().isoformat():
+        return in_year[0][1]
+    return None
 
 
-def record_star_snapshot(path: str, stars: int) -> list[int]:
+def record_star_snapshot(path: str, stars: int) -> list[tuple[str, int]]:
     today = dt.date.today()
     snaps = [(d, s) for d, s in load_star_snapshots(path)
              if d != today.isoformat()
@@ -720,7 +722,7 @@ def record_star_snapshot(path: str, stars: int) -> list[int]:
     with open(path, "w", encoding="utf-8") as fh:
         json.dump([{"date": d, "stars": s} for d, s in snaps], fh, indent=2)
         fh.write("\n")
-    return history_from_snapshots(snaps)
+    return snaps
 
 
 # --------------------------------------------------------------------------
@@ -743,9 +745,9 @@ def main() -> int:
 
     data = fetch_mock(args.username) if args.mock else fetch_live(args.username)
     if not args.mock:
-        snapshot_history = record_star_snapshot(args.history_file, data.stars)
-        if not data.star_history:
-            data.star_history = snapshot_history
+        snaps = record_star_snapshot(args.history_file, data.stars)
+        if data.stars_at_year_start is None:
+            data.stars_at_year_start = year_start_baseline(snaps)
     img = Canvas(data, max(1, min(8, args.top_languages))).render()
     out_dir = os.path.dirname(os.path.abspath(args.output))
     os.makedirs(out_dir, exist_ok=True)
