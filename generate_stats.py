@@ -103,7 +103,7 @@ class ProfileData:
     issues: int
     stars: int
     star_history: list[int] = field(default_factory=list)  # cumulative, ~12 pts
-    stars_at_year_start: int | None = None  # cumulative stars on Jan 1 this year
+    stars_by_month: list[int] = field(default_factory=list)  # new stars/month, last 12
     repo_count: int = 0
     active_repos: int = 0
     languages: list[Language] = field(default_factory=list)
@@ -218,7 +218,7 @@ def fetch_live(username: str) -> ProfileData:
     if errors and _only_stargazers_forbidden(errors):
         # e.g. the workflow's built-in GITHUB_TOKEN in GitHub Actions:
         # retry without GraphQL `stargazers`, then try the REST endpoint
-        # for the stars-at-year-start baseline (snapshots cover it if that also fails).
+        # for per-month new-star counts (snapshots cover it if that also fails).
         print("note: token cannot list GraphQL stargazers; retrying via "
               "REST for star history", file=sys.stderr)
         payload = _graphql(QUERY_NO_STARGAZERS, tok, username)
@@ -311,13 +311,13 @@ def normalize(user: dict, star_dates_override: list[str] | None = None) -> Profi
     if star_dates_override is not None:
         star_dates = list(star_dates_override)
 
-    year_start = f"{dt.date.today().year:04d}-01"
-    year_start_stars = (sum(1 for d in star_dates if d < year_start)
-                        if star_dates else None)
+    month_keys = [d.strftime("%Y-%m") for d in last_12_months()]
+    stars_by_month = ([sum(1 for d in star_dates if d == m) for m in month_keys]
+                      if star_dates else [])
 
     # Cumulative stars per month over the last 12 months (real history).
     # Empty when the token cannot list stargazers (Actions GITHUB_TOKEN):
-    # (the year-start baseline then comes from nightly snapshots).
+    # (monthly counts then come from nightly snapshots).
     history = []
     if star_dates:
         star_dates.sort()
@@ -341,7 +341,7 @@ def normalize(user: dict, star_dates_override: list[str] | None = None) -> Profi
         pr_merged=int(user["merged"]["totalCount"]),
         pr_open=int(user["openPrs"]["totalCount"]),
         issues=int(user["issues"]["totalCount"]),
-        stars=stars, star_history=history, stars_at_year_start=year_start_stars,
+        stars=stars, star_history=history, stars_by_month=stars_by_month,
         repo_count=int(user["repositories"]["totalCount"]),
         active_repos=active_repos,
         languages=langs,
@@ -381,7 +381,8 @@ def fetch_mock(username: str) -> ProfileData:
         total_contributions=sum(c for wk in weeks for _d, c in wk),
         current_streak=current, longest_streak=longest, active_days=active,
         total_days=ndays, pr_total=342, pr_merged=289, pr_open=7, issues=96,
-        stars=history[-1], star_history=history, stars_at_year_start=120,
+        stars=history[-1], star_history=history,
+        stars_by_month=[history[0] - 120] + [b - a for a, b in zip(history, history[1:])],
         repo_count=42, active_repos=17,
         languages=langs, lang_total=sum(l.size for l in langs))
 
@@ -558,6 +559,38 @@ class Canvas:
             self.text(x + 330, ly + 7, f"{lang.name} ({pct:.0f}%)", size=15, anchor="lm")
             ly += 42
 
+    def month_bars(self, x, y, w, h, values):
+        """One vertical bar per month: height = new stars that month,
+        scaled so the busiest month is full height. Tasteful: single muted
+        blue, busiest month highlighted, faint nub for zero months, tiny
+        month initials underneath."""
+        if not values:
+            return
+        months = last_12_months()
+        slot = w / len(values)
+        bw = max(6, int(slot * 0.55))
+        bottom = y + h
+        peak = max(values) or 1
+        # baseline
+        self.d.rectangle([x * SCALE, bottom * SCALE, (x + w) * SCALE,
+                          (bottom + 1) * SCALE], fill=(48, 54, 61))
+        for i, v in enumerate(values):
+            bh = max(2.0, round(v / peak * h)) if v > 0 else 2.0
+            bx = x + i * slot + (slot - bw) / 2
+            if v == 0:
+                color = (49, 58, 72)
+            elif v == peak:
+                color = (110, 175, 255)
+            else:
+                color = (56, 116, 184)
+            self.d.rounded_rectangle(
+                [bx * SCALE, (bottom - bh) * SCALE, (bx + bw) * SCALE,
+                 bottom * SCALE],
+                radius=min(3, bh / 2) * SCALE, fill=color)
+            letter = months[i].strftime("%b")[0] if i < len(months) else ""
+            self.text(bx + bw / 2, bottom + 8, letter, size=9, fill=FAINT,
+                      anchor="mm")
+
     def star_icon(self, x, y, r=8):
         pts = []
         for i in range(10):
@@ -623,18 +656,12 @@ class Canvas:
         d = self.data
         xs = [24 + i * (w + gap) for i in range(4)]
 
-        # Card 1 — stars, with year-start baseline + trend as text lines
+        # Card 1 — stars + new-stars-per-month bars (one bar per month,
+        # busiest month full height, e.g. 5 in Jan vs max 10 in Jun -> Jan
+        # renders at half of Jun's height).
         self.metric_card(xs[0], y, w, h, "STARS RECEIVED", f"{d.stars:,}", "",
                          icon="star")
-        if d.stars_at_year_start is not None:
-            trend = d.stars - d.stars_at_year_start
-            sign = "+" if trend > 0 else ""
-            self.text(xs[0] + 20, y + 100,
-                      f"Starts this year: {d.stars_at_year_start:,}",
-                      size=13, fill=MUTED)
-            self.text(xs[0] + 20, y + 122,
-                      f"Trend this year: {sign}{trend:,}",
-                      size=13, fill=MUTED)
+        self.month_bars(xs[0] + 20, y + 94, w - 40, 32, d.stars_by_month)
 
         # Card 2 — PRs + merged pill
         merged_pct = round(d.pr_merged / d.pr_total * 100) if d.pr_total else 0
@@ -677,7 +704,7 @@ class Canvas:
 
 # --------------------------------------------------------------------------
 # Star-history snapshots — persisted nightly totals used for the
-# stars-at-year-start baseline when per-star timestamps are unavailable
+# per-month new-star bars when per-star timestamps are unavailable
 # when the token cannot list individual stargazers (Actions GITHUB_TOKEN
 # forbids both GraphQL `stargazers` and the REST endpoint). The workflow
 # commits star-history.json alongside stats.png, so the series accumulates
@@ -698,18 +725,26 @@ def load_star_snapshots(path: str) -> list[tuple[str, int]]:
     return sorted(snaps.items())
 
 
-def year_start_baseline(snaps: list[tuple[str, int]]) -> int | None:
-    """Cumulative stars at the start of this year, from snapshots: the last
-    snapshot before Jan 1, else the first snapshot of the year (e.g. a
-    seeded history file). None when there is no usable baseline yet."""
-    jan1 = f"{dt.date.today().year:04d}-01-01"
-    before = [s for d, s in snaps if d < jan1]
-    if before:
-        return before[-1]
-    in_year = [(d, s) for d, s in snaps if d >= jan1]
-    if in_year and in_year[0][0] < dt.date.today().isoformat():
-        return in_year[0][1]
-    return None
+def monthly_new_stars(snaps: list[tuple[str, int]]) -> list[int]:
+    """New stars per month for the last 12 months, from cumulative-total
+    snapshots: each month's value is its last snapshot minus the previous
+    month's (the pre-window snapshot, if any, seeds the first month)."""
+    if not snaps:
+        return []
+    months = last_12_months()
+    cum = []
+    for m in months:
+        month_end = (dt.date.today() if m == months[-1]
+                     else dt.date(m.year, m.month + 1, 1) - dt.timedelta(days=1))
+        vals = [s for d, s in snaps if d <= month_end.isoformat()]
+        cum.append(vals[-1] if vals else 0)
+    prev_vals = [s for d, s in snaps if d < months[0].isoformat()]
+    prev = prev_vals[-1] if prev_vals else 0
+    out = []
+    for c in cum:
+        out.append(max(0, c - prev))
+        prev = c
+    return out
 
 
 def record_star_snapshot(path: str, stars: int) -> list[tuple[str, int]]:
@@ -746,8 +781,8 @@ def main() -> int:
     data = fetch_mock(args.username) if args.mock else fetch_live(args.username)
     if not args.mock:
         snaps = record_star_snapshot(args.history_file, data.stars)
-        if data.stars_at_year_start is None:
-            data.stars_at_year_start = year_start_baseline(snaps)
+        if not data.stars_by_month:
+            data.stars_by_month = monthly_new_stars(snaps)
     img = Canvas(data, max(1, min(8, args.top_languages))).render()
     out_dir = os.path.dirname(os.path.abspath(args.output))
     os.makedirs(out_dir, exist_ok=True)
