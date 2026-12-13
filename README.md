@@ -71,9 +71,12 @@ drawing at 2× supersampling, downscaled to a crisp 1280×720 PNG:
 - **Metric cards** — stars (with a real cumulative star-history sparkline
   built from `starredAt` timestamps), PRs with merged-% pill, current streak
   with max streak, public/active repo count. Note: GitHub forbids the
-  workflow's built-in `GITHUB_TOKEN` from listing stargazers, so in Actions
-  the sparkline is skipped (the stars total still shows); run locally with
-  a personal token to get the full sparkline.
+  workflow's built-in `GITHUB_TOKEN` from listing *who* starred you, so in
+  Actions the sparkline is drawn from nightly snapshots of the star total
+  in `star-history.json` (committed alongside the image; one point per run,
+  created automatically on the first run). Run locally with a personal
+  token and the sparkline uses real per-star timestamps instead — seed
+  `star-history.json` from such a run if you want the full history in CI.
 
 ## Fonts (bundled, deterministic)
 

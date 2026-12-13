@@ -270,6 +270,18 @@ def fetch_star_dates_rest(tok: str, repos: list) -> list[str]:
     return dates
 
 
+def last_12_months(today: dt.date | None = None) -> list[dt.date]:
+    """First-of-month dates for the last 12 months, ascending."""
+    today = today or dt.date.today()
+    out, year, month = [], today.year, today.month
+    for _ in range(12):
+        out.append(dt.date(year, month, 1))
+        month -= 1
+        if month == 0:
+            month, year = 12, year - 1
+    return list(reversed(out))
+
+
 def normalize(user: dict, star_dates_override: list[str] | None = None) -> ProfileData:
     cal = user["contributionsCollection"]["contributionCalendar"]
     weeks = [[(d["date"], int(d["contributionCount"])) for d in w["contributionDays"]]
@@ -304,11 +316,7 @@ def normalize(user: dict, star_dates_override: list[str] | None = None) -> Profi
     history = []
     if star_dates:
         star_dates.sort()
-        months, cursor = [], dt.date.today().replace(day=1)
-        for _ in range(12):
-            months.append(cursor.strftime("%Y-%m"))
-            cursor = (cursor.replace(day=28) - dt.timedelta(days=27)).replace(day=1)
-        months.reverse()
+        months = [d.strftime("%Y-%m") for d in last_12_months()]
         running, idx = 0, 0
         for month in months:
             while idx < len(star_dates) and star_dates[idx] <= month:
@@ -668,6 +676,54 @@ class Canvas:
 
 
 # --------------------------------------------------------------------------
+# Star-history snapshots — persisted nightly totals used for the sparkline
+# when the token cannot list individual stargazers (Actions GITHUB_TOKEN
+# forbids both GraphQL `stargazers` and the REST endpoint). The workflow
+# commits star-history.json alongside stats.png, so the series accumulates
+# one point per run; seed it once from a personal-token run for full history.
+# --------------------------------------------------------------------------
+def load_star_snapshots(path: str) -> list[tuple[str, int]]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    snaps = {}
+    for entry in raw if isinstance(raw, list) else []:
+        try:
+            snaps[str(entry["date"])] = int(entry["stars"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(snaps.items())
+
+
+def history_from_snapshots(snaps: list[tuple[str, int]],
+                           max_points: int = 24) -> list[int]:
+    if len(snaps) < 2:
+        return []
+    last = dt.date.fromisoformat(snaps[-1][0])
+    cutoff = (last - dt.timedelta(days=365)).isoformat()
+    values = [stars for date, stars in snaps if date >= cutoff]
+    if len(values) <= max_points:
+        return values
+    step = (len(values) - 1) / (max_points - 1)
+    return [values[round(i * step)] for i in range(max_points)]
+
+
+def record_star_snapshot(path: str, stars: int) -> list[int]:
+    today = dt.date.today()
+    snaps = [(d, s) for d, s in load_star_snapshots(path)
+             if d != today.isoformat()
+             and d >= (today - dt.timedelta(days=370)).isoformat()]
+    snaps.append((today.isoformat(), int(stars)))
+    snaps.sort()
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump([{"date": d, "stars": s} for d, s in snaps], fh, indent=2)
+        fh.write("\n")
+    return history_from_snapshots(snaps)
+
+
+# --------------------------------------------------------------------------
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -679,9 +735,17 @@ def main() -> int:
                     help="offline preview with seeded dummy data (no token/API)")
     ap.add_argument("--top-languages", type=int, default=6,
                     help="languages shown in the donut/legend (default 6)")
+    ap.add_argument("--history-file",
+                    default=os.path.join(SCRIPT_DIR, "star-history.json"),
+                    help="star-total snapshots file (default: star-history.json "
+                         "next to this script; written on live runs)")
     args = ap.parse_args()
 
     data = fetch_mock(args.username) if args.mock else fetch_live(args.username)
+    if not args.mock:
+        snapshot_history = record_star_snapshot(args.history_file, data.stars)
+        if not data.star_history:
+            data.star_history = snapshot_history
     img = Canvas(data, max(1, min(8, args.top_languages))).render()
     out_dir = os.path.dirname(os.path.abspath(args.output))
     os.makedirs(out_dir, exist_ok=True)
