@@ -146,6 +146,7 @@ query($login: String!) {
     repos: repositories(first: 100, ownerAffiliations: OWNER, isFork: false,
                         orderBy: {field: STARGAZERS, direction: DESC}) {
       nodes {
+        nameWithOwner
         stargazerCount
         pushedAt
         languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
@@ -162,7 +163,7 @@ query($login: String!) {
 
 # The Actions (integration) GITHUB_TOKEN may not list `stargazers`
 # ("Resource not accessible by integration"); QUERY_NO_STARGAZERS is the
-# fallback used then, at the cost of the star-history sparkline.
+# fallback used then; star history is retried via REST (see below).
 _STARGAZERS_BLOCK = """        stargazers(first: 100, orderBy: {field: STARRED_AT, direction: ASC}) {
           edges { starredAt }
         }
@@ -212,19 +213,64 @@ def fetch_live(username: str) -> ProfileData:
                          "`gh auth login`, or run with --mock.")
     payload = _graphql(QUERY, tok, username)
     errors = payload.get("errors") or []
+    star_dates = None
     if errors and _only_stargazers_forbidden(errors):
         # e.g. the workflow's built-in GITHUB_TOKEN in GitHub Actions:
-        # retry without `stargazers` (star sparkline is then skipped).
-        print("note: token cannot list stargazers; retrying without star "
-              "history (sparkline skipped)", file=sys.stderr)
+        # retry without GraphQL `stargazers`, then try the REST endpoint
+        # for star history (sparkline is skipped only if that also fails).
+        print("note: token cannot list GraphQL stargazers; retrying via "
+              "REST for star history", file=sys.stderr)
         payload = _graphql(QUERY_NO_STARGAZERS, tok, username)
         errors = payload.get("errors") or []
+        if not errors:
+            star_dates = fetch_star_dates_rest(
+                tok, payload["data"]["user"]["repos"]["nodes"])
+            print(f"note: REST stargazers returned {len(star_dates)} dates",
+                  file=sys.stderr)
     if errors:
         raise SystemExit(f"GitHub GraphQL errors: {errors}")
-    return normalize(payload["data"]["user"])
+    return normalize(payload["data"]["user"], star_dates)
 
 
-def normalize(user: dict) -> ProfileData:
+def fetch_star_dates_rest(tok: str, repos: list) -> list[str]:
+    """Starred-at months via REST (fallback when GraphQL `stargazers` is
+    forbidden for the token, e.g. the Actions GITHUB_TOKEN). Best effort:
+    returns whatever was collected before any failure."""
+    dates: list[str] = []
+    for repo in repos:
+        full = repo.get("nameWithOwner")
+        if not full or not (repo.get("stargazerCount") or 0):
+            continue
+        url = f"https://api.github.com/repos/{full}/stargazers?per_page=100"
+        for _page in range(10):  # cap 1000 stars per repo
+            if not url:
+                break
+            req = urllib.request.Request(
+                url, headers={"Authorization": f"Bearer {tok}",
+                              "Accept": "application/vnd.github.star+json",
+                              "Content-Type": "application/json",
+                              "X-GitHub-Api-Version": "2022-11-28",
+                              "User-Agent": "gh-hud-dashboard"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    items = json.load(resp)
+                    link = resp.headers.get("Link", "")
+            except Exception as e:  # HTTPError, timeout, bad JSON...
+                print(f"note: REST stargazers failed for {full}: {e}",
+                      file=sys.stderr)
+                return dates
+            for item in items:
+                if item.get("starred_at"):
+                    dates.append(item["starred_at"][:7])  # YYYY-MM
+            url = next((part.split(";")[0].strip().strip("<>")
+                        for part in link.split(",")
+                        if 'rel="next"' in part), None)
+            if len(dates) >= 5000:
+                return dates
+    return dates
+
+
+def normalize(user: dict, star_dates_override: list[str] | None = None) -> ProfileData:
     cal = user["contributionsCollection"]["contributionCalendar"]
     weeks = [[(d["date"], int(d["contributionCount"])) for d in w["contributionDays"]]
              for w in cal["weeks"]]
@@ -248,6 +294,9 @@ def normalize(user: dict) -> ProfileData:
                 star_dates.append(edge["starredAt"][:7])  # YYYY-MM
     langs = [Language(n, b, c) for n, (b, c) in
              sorted(languages.items(), key=lambda kv: -kv[1][0])]
+
+    if star_dates_override is not None:
+        star_dates = list(star_dates_override)
 
     # Cumulative stars per month over the last 12 months (real history).
     # Empty when the token cannot list stargazers (Actions GITHUB_TOKEN):
