@@ -475,9 +475,9 @@ class Canvas:
         self.octocat(44, y + 13)
         title = f"@{self.data.username.upper()} // GITHUB STATS"
         self.text(92, y + h / 2, title, size=19, bold=True, anchor="lm")
-        now = dt.datetime.now(dt.timezone.utc).strftime("%H:%M")
+        now = dt.datetime.now(dt.timezone.utc).strftime("%d %b %Y").upper()
         x2 = self.pill(1236, y + 16, f"PYTHON RENDERED // v{VERSION}")
-        self.pill(x2 - 12, y + 16, f"AUTOMATED NIGHTLY // SYNCED: {now} UTC",
+        self.pill(x2 - 12, y + 16, f"AUTOMATED NIGHTLY // SYNCED: {now}",
                   dot_color=(57, 211, 83))
 
     def card_title(self, x, y, label):
